@@ -9,8 +9,16 @@ const root = document.getElementById('root');
 document.getElementById('print').addEventListener('click', () => window.print());
 document.getElementById('back').addEventListener('click', (e) => { if (history.length > 1) { e.preventDefault(); history.back(); } });
 // El navegador no abre un <details> cerrado al imprimir: se abren a mano.
-window.addEventListener('beforeprint', () => document.querySelectorAll('details').forEach((d) => { d.dataset.era = d.open ? '1' : '0'; d.open = true; }));
-window.addEventListener('afterprint', () => document.querySelectorAll('details').forEach((d) => { d.open = d.dataset.era === '1'; }));
+// El navegador no abre un <details> cerrado al imprimir, asi que se abren a
+// mano... salvo los marcados 'no-abrir'. Esos son los bloques compactos nuevos
+// (tarjetas de marcador, dias de entrenamiento, mosaico de habitos): si se
+// abrieran todos, el PDF saldria MAS largo que antes, que es lo contrario de
+// lo que se pidio. Lo clinico largo -interpretaciones, estudios que faltan-
+// sigue abriendose, porque ahi perder texto en el papel si importa.
+const abrirAlImprimir = () => [...document.querySelectorAll('details')]
+  .filter((d) => !d.classList.contains('no-abrir') && !d.closest('.mk, .tile, .dia-card'));
+window.addEventListener('beforeprint', () => abrirAlImprimir().forEach((d) => { d.dataset.era = d.open ? '1' : '0'; d.open = true; }));
+window.addEventListener('afterprint', () => abrirAlImprimir().forEach((d) => { d.open = d.dataset.era === '1'; }));
 
 const id = new URLSearchParams(location.search).get('id');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -106,28 +114,104 @@ function loQueEncontramos(plan, patrones) {
       : `<p>${esc(x.interpretacion)}</p>`;
     return `<div class="interp">
       <p class="interp-tit"><b class="${sev}">${esc(resumen)}</b></p>
-      <p class="vacio small">${esc(SISTEMA[x.sistema] || x.sistema)}${vals ? ` · lo vemos en ${vals}` : ''}</p>
-      ${detalle('Quiero entenderlo mejor', largo)}
+      ${vals ? `<p class="vacio small">${esc(vals)}</p>` : ''}
+      ${detalle('Quiero entenderlo mejor', `<p class="vacio small">${esc(SISTEMA[x.sistema] || x.sistema)}</p>${largo}`)}
     </div>`;
   }).join('');
 
-  const fila = (x) => {
-    const meta = metaDe(x.marcador);
-    return `<tr>
-      <td><b>${esc(x.marcador)}</b>${x.critico ? ' <span class="rojo">· urgente</span>' : ''}</td>
-      <td class="${esc(x.color)}">${esc(x.valor)} ${esc(x.unidad || '')}</td>
-      <td>${esc(DIRECCION[x.direccion] || 'fuera de lo deseable')}</td>
-      <td>${meta ? esc(meta) : '—'}</td>
-    </tr>`;
-  };
-
   return `<h2><b>01</b>Lo que encontramos</h2>
-    ${bloques}
-    <h3>Tus números, en corto</h3>
-    <table><thead><tr><th>Estudio</th><th>Tu valor</th><th>Cómo está</th><th>A dónde queremos llegar</th></tr></thead><tbody>
-      ${rojos.map(fila).join('')}${amarillos.map(fila).join('')}
-    </tbody></table>
-    <p class="vacio small">En rojo, lo que está fuera de límite. En amarillo, lo que está en el límite y conviene mover.</p>`;
+    ${bloques ? `<div class="interp-rej">${bloques}</div>` : ''}
+    ${tarjetasMarcadores(plan, metaDe)}`;
+}
+
+/* ---------- tarjetas de marcador ----------
+   El mismo lenguaje visual que la pantalla de la medica, a proposito: si el
+   paciente y su medica miran dos representaciones distintas del mismo dato, la
+   consulta se gasta en traducir en vez de en decidir.
+
+   Los datos salen de ai_draft.semaforo, que YA viene dentro del protocolo con
+   los 67 marcadores, su rango optimo, el color y la letra de evidencia. No hace
+   falta pedir nada mas: antes esta hoja tiraba todo eso y dibujaba una tabla de
+   cuatro columnas con los de fuera de rango. */
+const num2 = (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return String(v ?? '—');
+  // OJO: digitos SIGNIFICATIVOS, no decimales fijos. Con decimales fijos la
+  // testosterona libre (0.1236 ng/mL) se imprimia 0.12 y su rango optimo
+  // 0.015-0.025 salia como 0.02-0.03. En un marcador cuyo rango entero vive
+  // en la tercera cifra decimal, redondear asi no es formato: es otro numero.
+  return n.toLocaleString('es-MX', { maximumSignificantDigits: 4 });
+};
+
+// "Óptimo 160 – 200", "Óptimo < 80", "Óptimo > 55". Si no hay rango, no se
+// inventa uno: se dice que no lo hay.
+function textoOptimo(m) {
+  const b = m.optimo_bajo; const a = m.optimo_alto;
+  const u = m.unidad ? ` ${m.unidad}` : '';
+  if (b != null && a != null) return `Óptimo ${num2(b)} – ${num2(a)}${u}`;
+  if (a != null) return `Óptimo < ${num2(a)}${u}`;
+  if (b != null) return `Óptimo > ${num2(b)}${u}`;
+  return 'Sin rango óptimo definido';
+}
+
+function tarjetaMarcador(m, metaDe) {
+  const color = m.color === 'rojo' ? 'rojo' : m.color === 'amarillo' ? 'amarillo' : 'verde';
+  const flecha = m.direccion === 'alto' ? '▲' : m.direccion === 'bajo' ? '▼' : '';
+  const meta = metaDe ? metaDe(m.nombre) : null;
+  const limite = (m.limite_bajo != null || m.limite_alto != null)
+    ? `Límite del laboratorio: ${m.limite_bajo != null ? num2(m.limite_bajo) : '—'} a ${m.limite_alto != null ? num2(m.limite_alto) : '—'}${m.unidad ? ` ${m.unidad}` : ''}.`
+    : '';
+  const cuerpo = [
+    meta ? `<p><b>A dónde queremos llegar:</b> ${esc(meta)}</p>` : '',
+    m.direccion ? `<p>Tu valor ${esc(DIRECCION[m.direccion] || 'está fuera de lo deseable')}.</p>` : '',
+    limite ? `<p class="vacio small">${esc(limite)}</p>` : '',
+    m.fecha ? `<p class="vacio small">Medido el ${esc(fecha(m.fecha))}.</p>` : '',
+  ].filter(Boolean).join('');
+  return `<div class="mk ${color}">
+    ${flecha ? `<span class="mk-flecha" aria-hidden="true">${flecha}</span>` : ''}
+    <span class="mk-nom">${esc(m.nombre)}</span>
+    <span class="mk-val">${esc(num2(m.valor))}<span class="mk-un">${esc(m.unidad || '')}</span></span>
+    <span class="mk-opt">${esc(textoOptimo(m))}</span>
+    <span class="mk-tags">
+      ${m.calculado ? '<span class="mk-tag">calculado</span>' : ''}
+      ${m.critico ? '<span class="mk-tag" style="color:var(--danger);border-color:var(--danger)">urgente</span>' : ''}
+      ${m.evidencia ? `<span class="mk-ev" title="Nivel de evidencia del rango">${esc(m.evidencia)}</span>` : ''}
+    </span>
+    ${detalle('Ver más', cuerpo)}
+  </div>`;
+}
+
+function tarjetasMarcadores(plan, metaDe) {
+  const sem = (plan.ai_draft?.semaforo || []).filter((m) => m.evaluable !== false && m.valor != null);
+  if (!sem.length) return '';
+  const fuera = sem.filter((m) => m.color === 'rojo' || m.color === 'amarillo');
+  const bien = sem.filter((m) => m.color === 'verde');
+  if (!fuera.length && !bien.length) return '';
+
+  const grupos = Object.keys(SISTEMA).map((k) => {
+    const propios = fuera.filter((m) => m.categoria === k)
+      .sort((a, b) => (a.color === 'rojo' ? 0 : 1) - (b.color === 'rojo' ? 0 : 1));
+    if (!propios.length) return '';
+    return `<p class="mk-sis">${esc(SISTEMA[k])}</p>
+      <div class="mk-grid">${propios.map((m) => tarjetaMarcador(m, metaDe)).join('')}</div>`;
+  }).join('');
+
+  // Los que no cayeron en ningun sistema conocido no se tiran al bote.
+  const conocidos = new Set(Object.keys(SISTEMA));
+  const huerfanos = fuera.filter((m) => !conocidos.has(m.categoria));
+  const extra = huerfanos.length
+    ? `<p class="mk-sis">Otros</p><div class="mk-grid">${huerfanos.map((m) => tarjetaMarcador(m, metaDe)).join('')}</div>`
+    : '';
+
+  const verdes = bien.length
+    ? `<details class="mk-ok no-abrir"><summary>${bien.length} ${bien.length === 1 ? 'marcador salió' : 'marcadores salieron'} dentro de lo óptimo</summary>
+        <div class="mk-ok-lista">${bien.map((m) =>
+          `<span>${esc(m.nombre)}: <b>${esc(num2(m.valor))}</b> ${esc(m.unidad || '')}</span>`).join('')}</div></details>`
+    : '';
+
+  return `<div class="numeros"><h3>Tus números, en corto</h3>
+    <p class="vacio small num-nota">Rojo: fuera de límite · amarillo: en el límite · la letra es el nivel de evidencia · toca «Ver más» para la meta.</p>
+    ${grupos}${extra}${verdes}</div>`;
 }
 
 const URGENCIA = {
@@ -353,25 +437,6 @@ const cargaDe = (i) => {
   return i.reps || i.timing || '—';
 };
 
-function filaEjercicio(i, cat) {
-  const c = cat[i.catalog_code] || {};
-  const extra = (c.svg_key || c.how_to || c.common_errors || i.instructions);
-  return `<tr>
-    <td><b>${esc(i.title)}</b>
-      ${extra ? detalle('Ver cómo se hace', `
-        ${c.svg_key ? esquemaEjercicio(c.svg_key) : ''}
-        ${i.instructions ? `<p><b>Indicación de tu médico:</b> ${esc(i.instructions)}</p>` : ''}
-        ${c.how_to ? `<p><b>Cómo se hace:</b> ${esc(c.how_to)}</p>` : ''}
-        ${c.common_errors ? `<p><b>Errores que hay que evitar:</b> ${esc(c.common_errors)}</p>` : ''}
-        ${c.cautions ? `<p class="rojo">${esc(c.cautions)}</p>` : ''}
-        ${c.primary_muscles ? `<p class="vacio small">Trabaja: ${esc(c.primary_muscles)}</p>` : ''}`)
-        : `<div class="vacio small">${esc(c.primary_muscles || '')}</div>`}
-    </td>
-    <td>${esc(cargaDe(i))}</td>
-    <td>${esc(i.rpe || '—')}</td>
-  </tr>`;
-}
-
 function planEjercicio(propios, cat, aviso, notas, n) {
   const conDia = propios.filter((i) => (i.days_of_week || []).length);
   const todoDia = propios.filter((i) => !(i.days_of_week || []).length);
@@ -397,26 +462,51 @@ function planEjercicio(propios, cat, aviso, notas, n) {
     nDescanso ? `${nDescanso} de descanso` : null,
   ].filter(Boolean).join(', ');
 
-  const calendario = `<div class="semana">${porDia.map((d) => `<div class="dia ${d.items.length ? 'dia-on' : ''}">
-    <span class="dia-ini">${esc(d.corto)}</span>
-    <span class="dia-foco">${esc(d.foco || (d.items.length ? 'Entrenamiento' : 'Descanso'))}</span>
-  </div>`).join('')}</div>`;
+  // La semana se dibuja como en el panel de la medica: una columna por dia, y
+  // dentro de cada columna una tarjeta por ejercicio con su carga y su patron
+  // de movimiento. Asi el paciente ve la semana completa de un vistazo, sin
+  // tener que abrir nada, y es LA MISMA imagen que ve su medica.
+  //
+  // La tecnica no cabe en una tarjeta de 96 px, asi que va completa en un solo
+  // desplegable debajo: no se pierde, pero no estorba la rejilla.
+  const columnas = porDia.map((d) => {
+    const tarjetas = d.items.map((i) => {
+      const c = cat[i.catalog_code] || {};
+      const carga = [i.series ? `${i.series} ×` : null, i.reps || (i.series ? null : i.timing),
+        i.rpe ? (/^\s*\d/.test(String(i.rpe)) ? `RPE ${i.rpe}` : i.rpe) : null].filter(Boolean).join(' ');
+      return `<div class="ejc">
+        <span class="ejc-nom">${esc(i.title)}</span>
+        ${carga ? `<span class="ejc-carga">${esc(carga)}</span>` : ''}
+        ${c.pattern ? `<span class="ejc-pat">${esc(c.pattern)}</span>` : ''}
+      </div>`;
+    }).join('');
+    return `<div class="sem-col${d.items.length ? '' : ' vacia'}">
+      <div class="sem-cab">
+        <span class="sem-dia">${esc(d.corto)}</span>
+        <span class="sem-bloque">${esc(d.foco || (d.items.length ? 'Entrenamiento' : 'Descanso'))}</span>
+        <span class="sem-n">${d.items.length ? `${d.items.length} ejercicio${d.items.length === 1 ? '' : 's'}` : 'descanso'}</span>
+      </div>
+      <div class="sem-cuerpo">${tarjetas}</div>
+    </div>`;
+  }).join('');
 
-  const bloques = porDia.filter((d) => d.items.length).map((d) => `<div class="dia-bloque">
-    <h3>${esc(d.largo)}${d.foco ? ` · ${esc(d.foco)}` : ''}</h3>
-    <table class="ejercicios"><thead><tr><th>Ejercicio</th><th>Series y repeticiones</th><th>Esfuerzo</th></tr></thead><tbody>
-      ${d.items.map((i) => filaEjercicio(i, cat)).join('')}
-    </tbody></table>
-  </div>`).join('');
+  const conTecnica = [...new Map(propios.filter((i) => cat[i.catalog_code]?.how_to)
+    .map((i) => [i.catalog_code, i])).values()];
+  const tecnica = conTecnica.length ? detalle('Cómo se hace cada ejercicio', conTecnica.map((i) => {
+    const c = cat[i.catalog_code];
+    return `<p><b>${esc(i.title)}.</b> ${esc(c.how_to)}${c.common_errors ? ` <i>Error común: ${esc(c.common_errors)}</i>` : ''}${c.cautions ? ` <span class="rojo">${esc(c.cautions)}</span>` : ''}</p>`;
+  }).join('')) : '';
 
   return `<h2><b>${n}</b>Ejercicio</h2>
     ${aviso}
     <p class="sub">Tu semana: ${esc(resumen || 'sin días asignados todavía')}.</p>
-    ${calendario}
-    ${bloques}
-    ${todoDia.length ? `<h3>Todos los días</h3>
-      <table class="ejercicios"><thead><tr><th>Qué</th><th>Cuánto</th><th>Intensidad</th></tr></thead><tbody>
-      ${todoDia.map((i) => filaEjercicio(i, cat)).join('')}</tbody></table>` : ''}
+    <div class="sem-rej">${columnas}</div>
+    ${todoDia.length ? `<p class="mk-sis">Todos los días</p>
+      <div class="todos-dia">${todoDia.map((i) => `<div class="ejc">
+        <span class="ejc-nom">${esc(i.title)}</span>
+        ${i.timing ? `<span class="ejc-carga">${esc(i.timing)}</span>` : ''}
+      </div>`).join('')}</div>` : ''}
+    ${tecnica}
     ${notas}`;
 }
 
@@ -479,18 +569,44 @@ function seccionEjercicio(prog, items, n, cat) {
     ${notas}`;
 }
 
-/* ---------- sueño y estrés ---------- */
+/* ---------- sueño y estrés ----------
+   Antes era una lista vertical de 12 consejos, cada uno con su desplegable:
+   casi dos paginas para doce frases. Ahora es un mosaico de tres columnas que
+   cabe en media hoja, y el "por que" se abre al tocar.
+
+   El icono NO es adorno: con doce recuadros iguales el ojo no encuentra el que
+   busca, y estos consejos se consultan de uno en uno ("¿que decia el del cafe?"),
+   no se leen de corrido. */
+// El orden es el criterio: gana la primera que coincide, asi que lo especifico
+// va antes que lo general. "Cuarto oscuro ... tapar los leds" tiene que caer en
+// oscuridad, no en luz; y "las luces una hora antes" en luz, no en horario.
+const ICONOS = [
+  [/caf[eé]|cafe[ií]na/i, '☕'], [/alcohol|copa/i, '🍷'],
+  [/pantalla|celular/i, '📵'], [/oscur|blackout/i, '🌑'],
+  [/luz del sol|al sol\b/i, '☀️'], [/luz|luces|lámpara|lampara/i, '💡'],
+  [/fr[ií]o|grados|temperatura/i, '🌡️'], [/agua|baño|bano/i, '💧'],
+  [/cena|cenar|comer/i, '🍽️'], [/ronca|respirar|apnea/i, '😴'],
+  [/misma hora|despertador|lev[aá]ntate|levantarte/i, '⏰'],
+  [/respir|medita|calma/i, '🧘'], [/camina|muev|ejercicio/i, '🏃'],
+  [/naturaleza|parque/i, '🌳'],
+];
+const iconoDe = (t) => (ICONOS.find(([re]) => re.test(t || '')) || [null, '•'])[1];
+
+function mosaicoTips(lista) {
+  return `<div class="tiles">${lista.map((t, k) => `<details class="tile t${k % 6} no-abrir">
+    <summary><span class="tile-ic" aria-hidden="true">${iconoDe(t.tip)}</span><span>${esc(t.tip)}</span></summary>
+    ${t.why ? `<div class="det-cuerpo">${esc(t.why)}</div>` : ''}
+  </details>`).join('')}</div>`;
+}
+
 function seccionTips(categoria, titulo, tips, items, cat, n) {
   const propios = items.filter((i) => i.category === cat);
   const propias = (tips || []).filter((t) => t.category === categoria);
   if (!propios.length && !propias.length) return '';
   return `<h2><b>${n}</b>${esc(titulo)}</h2>
     ${propios.length ? tablaIndicaciones(propios) : ''}
-    ${propias.length ? `<h3>Lo que más mueve la aguja</h3>
-      <div class="tips">${propias.map((t) => `<div class="tip">
-        <p class="tip-txt"><b>${esc(t.tip)}</b></p>
-        ${t.why ? detalle('¿Por qué?', `<p>${esc(t.why)}</p>`) : ''}
-      </div>`).join('')}</div>` : ''}`;
+    ${propias.length ? `<p class="sub">Lo que más mueve la aguja. Toca cualquiera para ver por qué.</p>
+      ${mosaicoTips(propias)}` : ''}`;
 }
 
 const RESTO = [

@@ -9,7 +9,8 @@
   <style>
     :root { --brand:#2f6b58; --brand-soft:#e3efe9; --accent:#c7803a; --accent-soft:#fdf2e6;
             --text:#1c2521; --muted:#5d6b64; --border:#d9dfd9; --danger:#b3261e; --danger-soft:#fbe9e7;
-            --verde:#1f7a4d; --amarillo:#8a5a00; }
+            --verde:#1f7a4d; --amarillo:#8a5a00;
+            --amarillo-soft:#fdf4e3; --verde-soft:#e9f4ee; }
     * { box-sizing: border-box; }
     body { margin:0; background:#eceee9; color:var(--text); font-family:"Inter", Arial, Helvetica, sans-serif; font-size:14px; line-height:1.45; }
     .bar { max-width:816px; margin:16px auto 0; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:0 16px; }
@@ -103,13 +104,100 @@
       details > summary { color:var(--muted); }
       .det-cuerpo { font-size:11.5px; }
     }
+    /* tarjetas de marcador: el mismo lenguaje visual que la pantalla de la
+       medica, para que paciente y medica esten viendo la misma cosa. */
+    /* "Lo que encontramos": antes era una lista vertical de parrafos, una por
+       hallazgo, y con seis hallazgos se comia la primera hoja entera. En dos
+       columnas y mas apretado cabe con el encabezado y la ficha. */
+    .interp-rej { display:grid; grid-template-columns:1fr 1fr; gap:5px 12px; margin:6px 0 2px; }
+    .interp-rej .interp { border-left:3px solid var(--border); padding:3px 0 3px 8px; margin:0; }
+    .interp-rej .interp-tit { margin:0; font-size:11.5px; line-height:1.25; }
+    .interp-rej .vacio { margin:1px 0 0; font-size:9.5px; }
+    .interp-rej details { margin:1px 0 0; }
+    .interp-rej details > summary { font-size:9.5px; }
+    .mk-sis { font-size:9px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted);
+              font-weight:700; margin:4px 0 2px; }
+    .mk-grid { display:grid; grid-template-columns:repeat(5, 1fr); gap:4px; align-items:start; }
+    .mk { position:relative; border:1px solid var(--border); border-left-width:3px; border-radius:7px;
+          padding:4px 6px 3px; background:#fafbf9; min-width:0; }
+    .mk.rojo { border-left-color:var(--danger); background:var(--danger-soft); }
+    .mk.amarillo { border-left-color:#d79a2b; background:var(--amarillo-soft); }
+    .mk.verde { border-left-color:var(--verde); background:var(--verde-soft); }
+    .mk-nom { display:block; font-size:9px; font-weight:700; line-height:1.15; padding-right:10px;
+              overflow-wrap:anywhere; }
+    .mk-flecha { position:absolute; top:5px; right:6px; font-size:8px; }
+    .mk.rojo .mk-flecha, .mk.rojo .mk-val { color:var(--danger); }
+    .mk.amarillo .mk-flecha, .mk.amarillo .mk-val { color:var(--amarillo); }
+    .mk.verde .mk-val { color:var(--verde); }
+    .mk-val { display:block; font-size:14.5px; font-weight:800; line-height:1.02; margin-top:1px; }
+    .mk-un { font-size:9.5px; font-weight:600; color:var(--muted); margin-left:2px; }
+    .mk-opt { display:block; font-size:8.5px; color:var(--muted); margin-top:0; line-height:1.2; }
+    .mk-tags { display:flex; flex-wrap:wrap; gap:3px; margin-top:2px; align-items:center; }
+    .mk-tag { font-size:8px; letter-spacing:.05em; font-weight:700; text-transform:uppercase;
+              border:1px solid var(--border); border-radius:4px; padding:1px 4px; color:var(--muted);
+              background:#fff; }
+    .mk-ev { display:inline-flex; align-items:center; justify-content:center; width:13px; height:13px;
+             border-radius:99px; border:1px solid var(--border); background:#fff; font-size:8px;
+             font-weight:700; color:var(--muted); }
+    .mk details { margin:1px 0 0; }
+    .mk details > summary { font-size:8.5px; padding:0; }
+    .mk .det-cuerpo { font-size:10px; }
+    .num-nota { margin:2px 0 4px; font-size:9.5px; }
+    .mk-ok { margin:6px 0 0; border:1px dashed var(--border); border-radius:8px;
+             background:var(--verde-soft); padding:6px 10px; }
+    .mk-ok > summary { font-size:11.5px; font-weight:700; color:var(--verde); cursor:pointer; }
+    .mk-ok-lista { display:grid; grid-template-columns:repeat(4, 1fr); gap:2px 10px; margin-top:6px;
+                   font-size:10px; color:var(--muted); }
+    /* La semana de entrenamiento, igual que en el panel de la medica: una
+       columna por dia y una tarjeta por ejercicio. 7 columnas en 712 px de
+       ancho util dan 96 px cada una, asi que la tipografia es chica a
+       proposito; el nombre largo parte en varias lineas, como en el panel. */
+    .sem-rej { display:grid; grid-template-columns:repeat(7, 1fr); gap:5px; margin:10px 0 14px;
+               align-items:start; }
+    .sem-col { border:1px solid var(--border); border-radius:8px; overflow:hidden; min-width:0;
+               background:#fff; }
+    .sem-col.vacia { opacity:.72; }
+    .sem-cab { background:var(--brand); color:#fff; padding:6px 5px; text-align:center; }
+    .sem-col.vacia .sem-cab { background:var(--muted); }
+    .sem-dia { display:block; font-size:9px; font-weight:700; letter-spacing:.07em;
+               color:rgba(255,255,255,.78); }
+    .sem-bloque { display:block; font-size:10.5px; font-weight:800; margin-top:1px;
+                  overflow-wrap:anywhere; }
+    .sem-n { display:block; font-size:8.5px; color:rgba(255,255,255,.8); margin-top:1px; }
+    .sem-cuerpo { padding:4px; display:grid; gap:4px; }
+    .ejc { border:1px solid var(--border); border-radius:6px; padding:4px 5px; background:#fafbf9;
+           min-width:0; }
+    .ejc-nom { display:block; font-size:9.5px; font-weight:700; line-height:1.22;
+               overflow-wrap:anywhere; }
+    .ejc-carga { display:block; font-size:8.5px; color:var(--muted); margin-top:2px; line-height:1.2; }
+    .ejc-pat { display:inline-block; margin-top:3px; font-size:7.5px; font-weight:700;
+               letter-spacing:.04em; text-transform:uppercase; color:var(--brand);
+               background:var(--brand-soft); border-radius:3px; padding:1px 3px; line-height:1.25; }
+    .todos-dia { display:grid; grid-template-columns:repeat(4, 1fr); gap:5px; margin-bottom:12px; }
+    /* Hoja 2 empieza en los numeros: lo pidio asi, y de paso evita que las
+       tarjetas queden partidas a la mitad por el corte de pagina. */
+    .numeros { break-before:page; }
+    /* mosaico de habitos (sueno, estres) */
+    .tiles { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin-top:8px; align-items:start; }
+    .tile { border:1px solid var(--border); border-top-width:3px; border-radius:8px; background:#fafbf9;
+            padding:7px 9px; min-width:0; }
+    .tile > summary { cursor:pointer; list-style:none; font-size:11px; font-weight:700; line-height:1.3;
+                      display:flex; gap:6px; align-items:flex-start; }
+    .tile > summary::-webkit-details-marker { display:none; }
+    /* En el mosaico el triangulo global competia con el icono del consejo. */
+    .tile > summary::before { content:none; }
+    .tile-ic { font-size:13px; line-height:1.1; flex:0 0 auto; }
+    .tile .det-cuerpo { font-size:10px; color:var(--muted); margin-top:5px; }
+    .tile.t0 { border-top-color:#2f6b58; } .tile.t1 { border-top-color:#c7803a; }
+    .tile.t2 { border-top-color:#3f6ea8; } .tile.t3 { border-top-color:#8a5a00; }
+    .tile.t4 { border-top-color:#7a4f87; } .tile.t5 { border-top-color:#1f7a4d; }
     .msg { max-width:600px; margin:60px auto; background:#fff; padding:24px; border-radius:12px; }
     @media print {
       body { background:#fff; }
       .bar { display:none; }
       .sheet { box-shadow:none; margin:0; max-width:none; min-height:auto; padding:0; }
       footer { position:static; margin-top:32px; }
-      h2, table, .rev, .aviso, details, .falta, .interp, .franja, .dia-bloque, .tip, .semana { break-inside:avoid; }
+      h2, table, .rev, .aviso, details, .falta, .interp, .franja, .dia-bloque, .tip, .semana, .mk, .tile, .sem-col, .ejc, .mk-grid, .mk-ok { break-inside:avoid; }
       @page { size:letter; margin:14mm; }
     }
     @media (max-width:700px) { .ficha { grid-template-columns:1fr 1fr; } .sheet { padding:24px 18px; } .lineas { grid-template-columns:1fr; } }
