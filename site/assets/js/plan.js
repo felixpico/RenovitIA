@@ -43,16 +43,24 @@ async function cargar() {
       : Promise.resolve({ data: null }),
   ]);
   // Todo esto es extra: si algo falla, la hoja se imprime sin esa parte.
-  const [est, mac, fd, prog, tips, pats] = await Promise.all([
+  const [est, mac, fd, prog, tips, pats, ejs] = await Promise.all([
     supabase.rpc('estudios_faltantes', { p_patient: plan.patient_id }).then((r) => r.data || []).catch(() => []),
     supabase.rpc('macros_objetivo', { p_patient: plan.patient_id }).then((r) => r.data || null).catch(() => null),
     supabase.from('catalog_foods').select('*').eq('is_active', true).then((r) => r.data || []).catch(() => []),
     supabase.rpc('programa_entrenamiento', { p_patient: plan.patient_id }).then((r) => r.data || null).catch(() => null),
     supabase.from('catalog_tips').select('*').eq('is_active', true).order('category').order('sort_order').then((r) => r.data || []).catch(() => []),
     supabase.from('interpretation_patterns').select('code,patient_summary,patient_text').then((r) => r.data || []).catch(() => []),
+    // El catalogo de ejercicios: de aqui salen el esquema y el "como se hace"
+    // de los ejercicios que la medica puso en el plan. Sin esto, dibujar el
+    // plan en vez de la plantilla le QUITARIA al paciente la tecnica, y eso
+    // seria cambiar un error por otro.
+    supabase.from('catalog_exercises')
+      .select('code,how_to,common_errors,svg_key,primary_muscles,cautions')
+      .eq('is_active', true).then((r) => r.data || []).catch(() => []),
   ]);
   return { plan, items: it.data || [], patient: pa.data, physician: ph.data,
-           estudios: est, macros: mac, foods: fd, programa: prog, tips, patrones: pats };
+           estudios: est, macros: mac, foods: fd, programa: prog, tips, patrones: pats,
+           ejercicios: Object.fromEntries((ejs || []).map((e) => [e.code, e])) };
 }
 
 /* ---------- piezas ---------- */
@@ -316,12 +324,117 @@ function calendario(prog) {
   }).join('')}</div>`;
 }
 
-function seccionEjercicio(prog, items, n) {
+// ---- la semana que SI firmo la medica ----
+//
+// Esta hoja dibujaba SIEMPRE la plantilla de tres dias de programa_entrenamiento()
+// -Lunes jalon, Miercoles empuje, Viernes pierna, escrita a mano en la RPC- y los
+// ejercicios que la medica agrega al plan caian hasta abajo, en la tabla de
+// "indicaciones", que solo imprime titulo, cuando y para que: sin series, sin
+// repeticiones, sin RPE, sin bloque y sin dia.
+//
+// El panel medico ya prometia lo contrario ("en cuanto agregues uno, manda el
+// plan") y lee days_of_week y bloque bien. Esta hoja nunca cumplio la promesa,
+// asi que un paciente con 23 ejercicios suyos leia la semana de otro.
+//
+// Ahora: si el plan trae ejercicios, manda el plan. La plantilla queda de
+// respaldo para quien todavia no tiene ninguno.
+const DIAS_PLAN = [[1, 'Lunes', 'LUN'], [2, 'Martes', 'MAR'], [3, 'Miércoles', 'MIÉ'],
+  [4, 'Jueves', 'JUE'], [5, 'Viernes', 'VIE'], [6, 'Sábado', 'SÁB'], [7, 'Domingo', 'DOM']];
+
+const esCardio = (i) => /^cardio/i.test(String(i.bloque || ''));
+
+// Columna "Series y repeticiones". Los campos estructurados mandan sobre el
+// texto libre de timing, porque timing y series se contradicen en los datos
+// (hay renglones con timing "3 x 10-15" y series 4). Para el cardio, que no
+// trae series, timing es justo lo util: "45-60 min".
+const cargaDe = (i) => {
+  if (i.series && i.reps) return `${i.series} × ${i.reps}`;
+  if (i.series) return `${i.series} series`;
+  return i.reps || i.timing || '—';
+};
+
+function filaEjercicio(i, cat) {
+  const c = cat[i.catalog_code] || {};
+  const extra = (c.svg_key || c.how_to || c.common_errors || i.instructions);
+  return `<tr>
+    <td><b>${esc(i.title)}</b>
+      ${extra ? detalle('Ver cómo se hace', `
+        ${c.svg_key ? esquemaEjercicio(c.svg_key) : ''}
+        ${i.instructions ? `<p><b>Indicación de tu médico:</b> ${esc(i.instructions)}</p>` : ''}
+        ${c.how_to ? `<p><b>Cómo se hace:</b> ${esc(c.how_to)}</p>` : ''}
+        ${c.common_errors ? `<p><b>Errores que hay que evitar:</b> ${esc(c.common_errors)}</p>` : ''}
+        ${c.cautions ? `<p class="rojo">${esc(c.cautions)}</p>` : ''}
+        ${c.primary_muscles ? `<p class="vacio small">Trabaja: ${esc(c.primary_muscles)}</p>` : ''}`)
+        : `<div class="vacio small">${esc(c.primary_muscles || '')}</div>`}
+    </td>
+    <td>${esc(cargaDe(i))}</td>
+    <td>${esc(i.rpe || '—')}</td>
+  </tr>`;
+}
+
+function planEjercicio(propios, cat, aviso, notas, n) {
+  const conDia = propios.filter((i) => (i.days_of_week || []).length);
+  const todoDia = propios.filter((i) => !(i.days_of_week || []).length);
+
+  // sort() de JS es estable, asi que ordenar solo por sort_order conserva el
+  // orden en que vienen de la consulta cuando empatan. Hoy TODOS los renglones
+  // de ejercicio traen sort_order 50, asi que dentro de un dia el orden es el
+  // de la consulta, no el que eligio la medica: eso se arregla en el panel,
+  // dandoles un sort_order distinto, no aqui inventando un criterio.
+  const porDia = DIAS_PLAN.map(([num, largo, corto]) => {
+    const del = conDia.filter((i) => i.days_of_week.map(Number).includes(num))
+      .slice().sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+    return { num, largo, corto, items: del,
+      foco: [...new Set(del.map((i) => i.bloque).filter(Boolean))].join(' + ') };
+  });
+
+  const nFuerza = porDia.filter((d) => d.items.some((i) => !esCardio(i))).length;
+  const nCardio = porDia.filter((d) => d.items.length && d.items.every(esCardio)).length;
+  const nDescanso = porDia.filter((d) => !d.items.length).length;
+  const resumen = [
+    nFuerza ? `${nFuerza} ${nFuerza === 1 ? 'día' : 'días'} de fuerza` : null,
+    nCardio ? `${nCardio} de cardio` : null,
+    nDescanso ? `${nDescanso} de descanso` : null,
+  ].filter(Boolean).join(', ');
+
+  const calendario = `<div class="semana">${porDia.map((d) => `<div class="dia ${d.items.length ? 'dia-on' : ''}">
+    <span class="dia-ini">${esc(d.corto)}</span>
+    <span class="dia-foco">${esc(d.foco || (d.items.length ? 'Entrenamiento' : 'Descanso'))}</span>
+  </div>`).join('')}</div>`;
+
+  const bloques = porDia.filter((d) => d.items.length).map((d) => `<div class="dia-bloque">
+    <h3>${esc(d.largo)}${d.foco ? ` · ${esc(d.foco)}` : ''}</h3>
+    <table class="ejercicios"><thead><tr><th>Ejercicio</th><th>Series y repeticiones</th><th>Esfuerzo</th></tr></thead><tbody>
+      ${d.items.map((i) => filaEjercicio(i, cat)).join('')}
+    </tbody></table>
+  </div>`).join('');
+
+  return `<h2><b>${n}</b>Ejercicio</h2>
+    ${aviso}
+    <p class="sub">Tu semana: ${esc(resumen || 'sin días asignados todavía')}.</p>
+    ${calendario}
+    ${bloques}
+    ${todoDia.length ? `<h3>Todos los días</h3>
+      <table class="ejercicios"><thead><tr><th>Qué</th><th>Cuánto</th><th>Intensidad</th></tr></thead><tbody>
+      ${todoDia.map((i) => filaEjercicio(i, cat)).join('')}</tbody></table>` : ''}
+    ${notas}`;
+}
+
+function seccionEjercicio(prog, items, n, cat) {
   const propios = items.filter((i) => i.category === 'exercise');
   if (!prog?.dias?.length && !propios.length) return '';
-  if (!prog?.dias?.length) {
-    return `<h2><b>${n}</b>Ejercicio</h2>${tablaIndicaciones(propios)}`;
-  }
+
+  const aviso = prog?.requiere_autorizacion ? `<div class="aviso"><h4>Antes de empezar</h4>
+    Tu cuestionario de seguridad salió positivo: necesitas que tu médico te autorice antes de entrenar con pesas.</div>` : '';
+  const notas = (prog?.notas || []).length ? `<div class="rev"><h4>Cómo seguirlo</h4><ul>
+    ${prog.notas.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div>` : '';
+
+  // El plan manda. El aviso del PAR-Q y las notas se conservan: vienen del
+  // cuestionario de seguridad, no de la plantilla, y son lo unico de la RPC
+  // que sigue valiendo cuando hay plan.
+  if (propios.length) return planEjercicio(propios, cat || {}, aviso, notas, n);
+
+  if (!prog?.dias?.length) return '';
   const dias = prog.dias.map((d) => `<div class="dia-bloque">
     <h3>${esc(d.dia)} · ${esc(FOCO_CORTO(d.foco))}</h3>
     <p class="vacio small">${esc(d.foco)}</p>
@@ -348,17 +461,22 @@ function seccionEjercicio(prog, items, n) {
     <td>${esc(c.series || '—')}</td><td>${esc(c.rpe || '—')}</td>
   </tr>`).join('');
 
+  // Respaldo: este paciente todavia no tiene ejercicios en su plan, asi que ve
+  // el programa que genera el sistema. Se dice con todas sus letras, para que
+  // nadie lo confunda con una indicacion de su medica.
+  const nDias = prog.dias.length;
   return `<h2><b>${n}</b>Ejercicio</h2>
-    ${prog.requiere_autorizacion ? `<div class="aviso"><h4>Antes de empezar</h4>
-      Tu cuestionario de seguridad salió positivo: necesitas que tu médico te autorice antes de entrenar con pesas.</div>` : ''}
-    <p class="sub">Tres días de fuerza con un día de descanso entre ellos, y caminata el resto. Programa de nivel ${esc(prog.nivel || '—')}.</p>
+    ${aviso}
+    <p class="sub">${nDias} ${nDias === 1 ? 'día' : 'días'} de fuerza con un día de descanso entre
+      ellos, y caminata el resto. Programa de nivel ${esc(prog.nivel || '—')}.</p>
+    <div class="dato"><span class="dic">ℹ️</span><div>Este programa lo genera el sistema a partir
+      de tu cuestionario: todavía no es una rutina que haya escrito tu médica. En cuanto ella te
+      arme una, ésta la sustituye.</div></div>
     ${calendario(prog)}
     ${dias}
     ${cardio ? `<h3>Cardio y movimiento del resto de la semana</h3>
       <table><thead><tr><th>Qué</th><th>Cuánto</th><th>Intensidad</th></tr></thead><tbody>${cardio}</tbody></table>` : ''}
-    ${(prog.notas || []).length ? `<div class="rev"><h4>Cómo seguirlo</h4><ul>
-      ${prog.notas.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}
-    ${propios.length ? `<h3>Indicaciones de tu médico sobre el ejercicio</h3>${tablaIndicaciones(propios)}` : ''}`;
+    ${notas}`;
 }
 
 /* ---------- sueño y estrés ---------- */
@@ -395,7 +513,7 @@ function seccionesResto(items, desde) {
 
 /* ---------- hoja ---------- */
 function pinta(d) {
-  const { plan, items, patient, physician, estudios, macros, foods, programa, tips, patrones } = d;
+  const { plan, items, patient, physician, estudios, macros, foods, programa, tips, patrones, ejercicios } = d;
   const firmado = ['approved', 'delivered'].includes(plan.status);
   const nombre = `${patient?.first_name || ''} ${patient?.last_name || ''}`.trim() || 'Paciente';
   const e = edad(patient?.birth_date);
@@ -407,7 +525,7 @@ function pinta(d) {
   const blEstudios = estudiosFaltantes(estudios, sig()); if (blEstudios) nn();
   const blHorarios = tablaHorarios(items, sig()); if (blHorarios) nn();
   const blComida = seccionComida(macros, foods, items, sig()); if (blComida) nn();
-  const blEjercicio = seccionEjercicio(programa, items, sig()); if (blEjercicio) nn();
+  const blEjercicio = seccionEjercicio(programa, items, sig(), ejercicios); if (blEjercicio) nn();
   const blSueno = seccionTips('sueno', 'Sueño', tips, items, 'sleep', sig()); if (blSueno) nn();
   const blEstres = seccionTips('estres', 'Manejo del estrés', tips, items, 'stress', sig()); if (blEstres) nn();
   const resto = seccionesResto(items, n);
