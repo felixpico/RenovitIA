@@ -13,3 +13,10 @@
   Content-Type: application/json
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=300
+
+# Marcador de version. Existe para poder comprobar en un segundo que un
+# despliegue ya llego, sin tener que leer sw.js entero desde el navegador.
+# Cache corto a proposito: si se queda en el borde, deja de servir para esto.
+/version.txt
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: no-cache
