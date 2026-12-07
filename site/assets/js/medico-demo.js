@@ -251,6 +251,8 @@ export const demoApi = {
     };
   },
   async catalogs() { return { supplements: [], peptides: [], exercises: [] }; },
+  // En demo no hay pendientes reales: la bandeja se muestra vacia, no inventada.
+  async pendientes() { return { activos: 0, borradores: [], lab_nuevo: [], sin_estudios: [], sin_cuenta: [], revision: [] }; },
   // Catalogos de muestra para poder ensenar la pantalla sin tocar los reales.
   // Uno de cada tabla viene SIN fuente a proposito: es el aviso que importa.
   async renglonesSinFranja() {

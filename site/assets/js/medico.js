@@ -5,6 +5,7 @@ import { INSTRUMENTS, instrumentKey } from './instruments.js';
 import { demoApi } from './medico-demo.js';
 import { renderStudiesTab } from './estudios.js';
 import { viewRanges } from './rangos.js';
+import { viewPendientes } from './pendientes.js';
 import { renderPlanTab } from './plan-tab.js';
 import { viewCatalogs } from './catalogos.js';
 import { FRANJAS } from './franjas.js';
@@ -65,6 +66,11 @@ function modal(title, bodyEl, okText = 'Guardar') {
 
 /* ================= capa de datos (Supabase) ================= */
 const liveApi = {
+  async pendientes() {
+    const { data, error } = await supabase.rpc('pendientes_del_medico');
+    if (error) throw error;
+    return data || {};
+  },
   async me() {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return null;
@@ -1222,6 +1228,7 @@ async function route() {
   const fresh = h('div');
   try {
     if (name === 'paciente' && id) await viewPatient(fresh, id);
+    else if (name === 'hoy') await viewPendientes(fresh, { h, badge, modal, toast, api, me: S.me, setNav });
     else if (name === 'pacientes') await viewPatients(fresh);
     else if (name === 'rangos') await viewRanges(fresh, { h, badge, modal, toast, api, me: S.me, setNav });
     else if (name === 'catalogos') await viewCatalogs(fresh, { h, badge, modal, toast, api, me: S.me, setNav });
