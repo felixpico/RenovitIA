@@ -7,6 +7,7 @@ import { renderStudiesTab } from './estudios.js';
 import { viewRanges } from './rangos.js';
 import { colapsarCapas, CATALOGOS_EN_CAPAS } from './capas.js';
 import { viewPendientes } from './pendientes.js';
+import { viewAgenda } from './agenda.js';
 import { renderPlanTab } from './plan-tab.js';
 import { viewCatalogs } from './catalogos.js';
 import { FRANJAS } from './franjas.js';
@@ -71,6 +72,59 @@ const liveApi = {
     const { data, error } = await supabase.rpc('pendientes_del_medico');
     if (error) throw error;
     return data || {};
+  },
+  async agenda(desde = null, dias = 14) {
+    const { data, error } = await supabase.rpc('agenda_del_medico', { p_desde: desde, p_dias: dias });
+    if (error) throw error;
+    return data || {};
+  },
+  async horarios() {
+    const { data, error } = await supabase.from('physician_schedule').select('*')
+      .order('weekday').order('starts');
+    if (error) throw error;
+    return data || [];
+  },
+  async bloqueos() {
+    // Solo los que todavia tapan algo: los pasados no sirven de nada en pantalla.
+    const { data, error } = await supabase.from('physician_time_off').select('*')
+      .gte('hasta', new Date().toISOString()).order('desde');
+    if (error) throw error;
+    return data || [];
+  },
+  async guardarHorario(fila) {
+    const { id, ...resto } = fila;
+    if (id) {
+      const { error } = await supabase.from('physician_schedule').update(resto).eq('id', id);
+      if (error) throw error;
+      return;
+    }
+    const { error } = await supabase.from('physician_schedule')
+      .insert({ ...resto, physician_id: S.me?.id });
+    if (error) throw error;
+  },
+  async guardarBloqueo({ desdeDia, hastaDia, motivo }) {
+    // Por RPC y no por insert: el rango se arma en la zona del consultorio.
+    const { data, error } = await supabase.rpc('bloquear_fechas',
+      { p_desde: desdeDia, p_hasta: hastaDia, p_motivo: motivo });
+    if (error) throw error;
+    return data;
+  },
+  async agendarCita({ patient_id, dia, hora, minutos, modalidad, motivo }) {
+    const { data, error } = await supabase.rpc('agendar_en_hora_local', {
+      p_patient: patient_id, p_dia: dia, p_hora: hora,
+      p_minutos: minutos, p_modalidad: modalidad, p_motivo: motivo,
+    });
+    if (error) throw error;
+    return data;
+  },
+  async cancelarCita(id, motivo) {
+    const { data, error } = await supabase.rpc('cancelar_cita', { p_id: id, p_motivo: motivo });
+    if (error) throw error;
+    return data;
+  },
+  async marcarCita(id, status) {
+    const { error } = await supabase.from('appointments').update({ status }).eq('id', id);
+    if (error) throw error;
   },
   async me() {
     const { data: { session } } = await supabase.auth.getSession();
@@ -1255,6 +1309,7 @@ async function route() {
   try {
     if (name === 'paciente' && id) await viewPatient(fresh, id);
     else if (name === 'hoy') await viewPendientes(fresh, { h, badge, modal, toast, api, me: S.me, setNav });
+    else if (name === 'agenda') await viewAgenda(fresh, { h, badge, modal, toast, api, me: S.me, setNav });
     else if (name === 'pacientes') await viewPatients(fresh);
     else if (name === 'rangos') await viewRanges(fresh, { h, badge, modal, toast, api, me: S.me, setNav });
     else if (name === 'catalogos') await viewCatalogs(fresh, { h, badge, modal, toast, api, me: S.me, setNav });

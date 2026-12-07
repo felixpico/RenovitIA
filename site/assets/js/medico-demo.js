@@ -251,6 +251,10 @@ export const demoApi = {
     };
   },
   async catalogs() { return { supplements: [], peptides: [], exercises: [] }; },
+  // En demo no hay agenda real: se muestra vacia, no inventada.
+  async agenda() { return { tz: 'America/Monterrey', tiene_horario: false, citas: [], proximas: 0, sin_aviso: 0 }; },
+  async horarios() { return []; },
+  async bloqueos() { return []; },
   // En demo no hay pendientes reales: la bandeja se muestra vacia, no inventada.
   async pendientes() { return { activos: 0, borradores: [], lab_nuevo: [], sin_estudios: [], sin_cuenta: [], revision: [] }; },
   // Catalogos de muestra para poder ensenar la pantalla sin tocar los reales.
