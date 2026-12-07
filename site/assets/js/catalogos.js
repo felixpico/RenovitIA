@@ -10,6 +10,7 @@
 // dosis al momento de capturar. La pantalla lo dice en voz alta.
 
 import { FRANJAS } from './franjas.js';
+import { marcaCapa, CATALOGOS_EN_CAPAS } from './capas.js';
 
 export const CATALOGOS = [
   {
@@ -218,6 +219,7 @@ export async function viewCatalogs(root, ctx) {
         h('div', { class: 'row-top' },
           h('strong', { class: 'grow', text: r.name_es || r.code }),
           sello ? h('span', { class: `pill ${r.regulatory_status === 'aprobado' ? 'verde' : r.regulatory_status ? 'amarillo' : ''}`, text: sello }) : null,
+          CATALOGOS_EN_CAPAS.has(actual.tabla) ? marcaCapa(h, r) : null,
           inactivo ? h('span', { class: 'pill', text: 'Desactivado' }) : null),
         h('div', { class: 'muted small', text: actual.resumen(r) || '—' }),
         sinFuente ? h('div', { class: 'small', style: 'color:var(--danger);margin-top:4px',
@@ -310,7 +312,15 @@ export async function viewCatalogs(root, ctx) {
         h('p', { class: 'small', style: 'margin:6px 0 0;font-weight:700', text: '¿Cuándo se toma? (franja por omisión)' }),
         chipsFr, notaFr,
       ] : [];
+      const enCapas = CATALOGOS_EN_CAPAS.has(actual.tabla);
+      const avisoCapa = (r && enCapas && !r.physician_id)
+        ? h('div', { class: 'notice small',
+            text: 'Éste es el renglón base de la clínica. Al guardar se crea TU versión: la base no cambia y los demás médicos siguen con la suya. El código no se puede cambiar, porque es lo que liga tu versión con la base.' })
+        : (r && enCapas && r.physician_id
+            ? h('div', { class: 'notice small', text: 'Ésta es tu versión. Sólo la ves tú y tus pacientes.' })
+            : null);
       const cuerpoForm = h('div', { class: 'stack' },
+        avisoCapa,
         ...partes.slice(0, 2),
         ...bloqueFr,
         ...partes.slice(2),

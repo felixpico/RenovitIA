@@ -5,6 +5,7 @@ import { INSTRUMENTS, instrumentKey } from './instruments.js';
 import { demoApi } from './medico-demo.js';
 import { renderStudiesTab } from './estudios.js';
 import { viewRanges } from './rangos.js';
+import { colapsarCapas, CATALOGOS_EN_CAPAS } from './capas.js';
 import { viewPendientes } from './pendientes.js';
 import { renderPlanTab } from './plan-tab.js';
 import { viewCatalogs } from './catalogos.js';
@@ -290,13 +291,18 @@ const liveApi = {
     return data;
   },
   async catalogs() {
+    // NO se filtra is_active en el servidor: si el medico apago su copia de un
+    // renglon, la base sigue activa y volveria a aparecer. Primero se resuelve
+    // la capa, luego se filtra.
     const [sup, pep, ejer] = await Promise.all([
-      supabase.from('catalog_supplements').select('*').eq('is_active', true).order('name_es'),
-      supabase.from('catalog_peptides').select('*').eq('is_active', true).order('name_es'),
-      supabase.from('catalog_exercises').select('*').eq('is_active', true).order('modality').order('name_es'),
+      supabase.from('catalog_supplements').select('*').order('name_es'),
+      supabase.from('catalog_peptides').select('*').order('name_es'),
+      supabase.from('catalog_exercises').select('*').order('modality').order('name_es'),
     ]);
     for (const x of [sup, pep, ejer]) if (x.error) throw x.error;
-    return { supplements: sup.data, peptides: pep.data, exercises: ejer.data };
+    const mio = S.me?.id;
+    const capa = (filas) => colapsarCapas(filas, (r) => r.code, mio).filter((r) => r.is_active);
+    return { supplements: capa(sup.data), peptides: capa(pep.data), exercises: capa(ejer.data) };
   },
   // Catalogos completos: aqui SI entran los desactivados, porque esta pantalla
   // es justamente donde se vuelven a prender.
@@ -312,16 +318,28 @@ const liveApi = {
   async catalogRows(tabla, orden) {
     const { data, error } = await supabase.from(tabla).select('*').order(orden || 'name_es');
     if (error) throw error;
-    return data || [];
+    if (!CATALOGOS_EN_CAPAS.has(tabla)) return data || [];
+    return colapsarCapas(data || [], (r) => r.code, S.me?.id);
   },
   async catalogSave(tabla, fila) {
     const { id, ...resto } = fila;
+    if (id && CATALOGOS_EN_CAPAS.has(tabla)) {
+      // Editar un renglon base crea TU copia; la base no se mueve.
+      const { error } = await supabase.rpc('guardar_catalogo_propio',
+        { p_tabla: tabla, p_id: id, p_patch: resto });
+      if (error) throw error;
+      return;
+    }
     if (id) {
       const { error } = await supabase.from(tabla).update(resto).eq('id', id);
       if (error) throw error;
       return;
     }
-    const { error } = await supabase.from(tabla).insert(resto);
+    // Un renglon nuevo nace en la capa de quien lo crea, no en la base.
+    const nuevo = CATALOGOS_EN_CAPAS.has(tabla)
+      ? { ...resto, physician_id: S.me?.id }
+      : resto;
+    const { error } = await supabase.from(tabla).insert(nuevo);
     if (error) throw error;
   },
   async plans(patientId) {

@@ -1,6 +1,7 @@
 // Pantalla "Rangos funcionales": revisión y aprobación manual, marcador por marcador.
 // Nada se activa solo. Un rango sin aprobación médica no genera alerta ni se le muestra al paciente.
 import { EVIDENCIA, textoRango } from './semaforo.js';
+import { colapsarCapas, marcaCapa } from './capas.js';
 
 const CATEGORY = {
   cardiovascular: 'Cardiovascular', metabolico: 'Metabólico', hepatico: 'Función hepática',
@@ -28,27 +29,6 @@ function condicionTexto(c) {
   if (c?.alguna?.length) partes.push(`alguno de: ${c.alguna.map(term).join(' o ')}`);
   return partes.join(' · ') || '—';
 }
-
-// Con medicos independientes, las tablas de conocimiento traen DOS capas: la
-// base de la clinica (physician_id null) y la copia propia de cada medico. Si se
-// pintan las dos, el mismo renglon sale dos veces y nadie sabe cual aplica.
-// Esto colapsa a lo que de verdad se usa, con la misma regla que quedo en la
-// base de datos: gana la copia propia sobre la base, y la capa de OTRO medico
-// no se pinta ni se edita.
-function colapsarCapas(lista, clave, miId) {
-  const efectivos = new Map();
-  (lista || []).forEach((x) => {
-    if (x.physician_id && miId && x.physician_id !== miId) return;
-    const k = clave(x);
-    const previo = efectivos.get(k);
-    if (!previo || (x.physician_id && !previo.physician_id)) efectivos.set(k, x);
-  });
-  return [...efectivos.values()];
-}
-
-const marcaCapa = (h, x) => (x.physician_id
-  ? h('span', { class: 'pill', title: 'Tu propia version; la base de la clinica no cambio', text: 'Mía' })
-  : h('span', { class: 'muted small', title: 'Base de la clinica, igual para todos', text: 'Base' }));
 
 export async function viewRanges(root, ctx) {
   const { h, modal, toast, api, me, setNav } = ctx;
