@@ -29,6 +29,27 @@ function condicionTexto(c) {
   return partes.join(' · ') || '—';
 }
 
+// Con medicos independientes, las tablas de conocimiento traen DOS capas: la
+// base de la clinica (physician_id null) y la copia propia de cada medico. Si se
+// pintan las dos, el mismo renglon sale dos veces y nadie sabe cual aplica.
+// Esto colapsa a lo que de verdad se usa, con la misma regla que quedo en la
+// base de datos: gana la copia propia sobre la base, y la capa de OTRO medico
+// no se pinta ni se edita.
+function colapsarCapas(lista, clave, miId) {
+  const efectivos = new Map();
+  (lista || []).forEach((x) => {
+    if (x.physician_id && miId && x.physician_id !== miId) return;
+    const k = clave(x);
+    const previo = efectivos.get(k);
+    if (!previo || (x.physician_id && !previo.physician_id)) efectivos.set(k, x);
+  });
+  return [...efectivos.values()];
+}
+
+const marcaCapa = (h, x) => (x.physician_id
+  ? h('span', { class: 'pill', title: 'Tu propia version; la base de la clinica no cambio', text: 'Mía' })
+  : h('span', { class: 'muted small', title: 'Base de la clinica, igual para todos', text: 'Base' }));
+
 export async function viewRanges(root, ctx) {
   const { h, modal, toast, api, me, setNav } = ctx;
   setNav?.('rangos');
@@ -41,8 +62,8 @@ export async function viewRanges(root, ctx) {
     let data, patrones = [], reglas = [];
     try {
       data = await api.ranges();
-      patrones = await api.patterns();
-      reglas = await api.rules();
+      patrones = colapsarCapas(await api.patterns(), (x) => x.code, me?.id);
+      reglas = colapsarCapas(await api.rules(), (x) => x.code, me?.id);
     } catch (e) { root.innerHTML = ''; root.append(h('div', { class: 'notice danger', text: e.message })); return; }
     root.innerHTML = '';
     const { biomarkers, ranges: rangosCrudos, criticals = [] } = data;
@@ -52,16 +73,8 @@ export async function viewRanges(root, ctx) {
     // se pintan las dos, el mismo marcador sale dos veces y nadie sabe cual
     // aplica. Aqui se colapsa a lo que de verdad se usa: gana el renglon
     // propio sobre el base, con la misma regla que quedo en evaluate_labs.
-    const clave = (r) => `${r.biomarker_id}|${r.sex ?? ''}|${r.age_min ?? ''}|${r.age_max ?? ''}`;
-    const efectivos = new Map();
-    rangosCrudos.forEach((r) => {
-      // Un rango de OTRO medico no es de nadie aqui: no se pinta ni se edita.
-      if (r.physician_id && me?.id && r.physician_id !== me.id) return;
-      const k = clave(r);
-      const previo = efectivos.get(k);
-      if (!previo || (r.physician_id && !previo.physician_id)) efectivos.set(k, r);
-    });
-    const ranges = [...efectivos.values()];
+    const ranges = colapsarCapas(rangosCrudos,
+      (r) => `${r.biomarker_id}|${r.sex ?? ''}|${r.age_min ?? ''}|${r.age_max ?? ''}`, me?.id);
     const nPropios = ranges.filter((r) => r.physician_id).length;
     const bmById = new Map(biomarkers.map((b) => [b.id, b]));
 
@@ -87,7 +100,12 @@ export async function viewRanges(root, ctx) {
       h('div', { class: 'stat' }, h('b', { text: String(ranges.length - aprobados - enPrueba) }), h('span', { text: 'pendientes' })),
       h('div', { class: 'stat' }, h('b', { text: String(sinRango.length) }), h('span', { text: 'marcadores sin rango' })),
       h('div', { class: 'stat' }, h('b', { text: `${patrones.filter((x) => x.approved_by).length}/${patrones.length}` }), h('span', { text: 'patrones firmados' })),
-      h('div', { class: 'stat' }, h('b', { text: `${reglas.filter((x) => x.approved_by).length}/${reglas.length}` }), h('span', { text: 'reglas de sugerencia firmadas' }))));
+      h('div', { class: 'stat' }, h('b', { text: `${reglas.filter((x) => x.approved_by).length}/${reglas.length}` }), h('span', { text: 'reglas de sugerencia firmadas' })),
+      (() => {
+        const mios = patrones.filter((x) => x.physician_id).length + reglas.filter((x) => x.physician_id).length;
+        return mios ? h('div', { class: 'stat' }, h('b', { text: String(mios) }),
+          h('span', { text: mios === 1 ? 'regla o patrón tuyo' : 'reglas y patrones tuyos' })) : null;
+      })()));
 
     if (!esMedico) {
       root.append(h('div', { class: 'notice', text: 'Puedes revisar los números y activarlos en modo prueba, pero la firma clínica sólo la puede dar un médico.' }));
@@ -318,7 +336,9 @@ export async function viewRanges(root, ctx) {
             h('div', { class: 'notice small' }, h('b', { text: 'Se dispara cuando: ' }), condicionTexto(x.condition)),
             h('label', { class: 'field' }, h('span', { class: 'field-label small', text: 'Interpretación que se imprime' }), txt),
             h('label', { class: 'field' }, h('span', { class: 'field-label small', text: 'Qué correlacionar' }), cor),
-            x.approved_by ? h('p', { class: 'notice small', text: 'Ya está firmado. Si cambias el texto, la firma se cae y hay que volver a firmarlo.' }) : null);
+            x.approved_by ? h('p', { class: 'notice small', text: 'Ya está firmado. Si cambias el texto, la firma se cae y hay que volver a firmarlo.' }) : null,
+            x.physician_id ? null : h('p', { class: 'notice small',
+              text: 'Éste es el patrón base de la clínica. Al guardar se crea TU versión; la base no cambia y los pacientes de los demás médicos siguen con la suya.' }));
           if (!(await modal(x.title, cuerpoD, 'Guardar'))) return;
           if (!txt.value.trim()) { toast('La interpretación no puede quedar vacía', true); return; }
           try { await api.savePattern(x.id, { interpretation: txt.value.trim(), correlate: cor.value.trim() || null }); toast('Guardado'); cargar(); }
@@ -330,7 +350,8 @@ export async function viewRanges(root, ctx) {
           const t = h('table', { class: 'data rangos' });
           t.append(h('thead', {}, h('tr', {},
             h('th', { text: '' }), h('th', { text: 'Patrón' }), h('th', { text: 'Se dispara cuando' }),
-            h('th', { text: 'Nivel' }), h('th', { text: 'Evidencia' }), h('th', { text: 'Estado' }), h('th', { text: '' }))));
+            h('th', { text: 'Nivel' }), h('th', { text: 'Evidencia' }),
+            h('th', { text: 'De quién' }), h('th', { text: 'Estado' }), h('th', { text: '' }))));
           const tb = h('tbody');
           propios.forEach((x) => {
             const chk = h('input', { type: 'checkbox' });
@@ -343,6 +364,7 @@ export async function viewRanges(root, ctx) {
               h('td', { class: 'small muted', text: condicionTexto(x.condition) }),
               h('td', {}, h('span', { class: `pill ${SEV_COLOR[x.severity] || ''}`, text: SEVERIDAD[x.severity] || x.severity })),
               h('td', {}, h('span', { class: `sem-ev ev-${x.evidence_level || 'C'}`, title: EVIDENCIA[x.evidence_level || 'C'], text: x.evidence_level || 'C' })),
+              h('td', {}, marcaCapa(h, x)),
               h('td', {}, x.approved_by ? h('span', { class: 'pill verde', text: 'Firmado' }) : h('span', { class: 'pill amarillo', text: 'Pendiente' })),
               h('td', {}, h('button', { class: 'btn-link btn-sm', type: 'button', text: 'Ver / editar', onclick: () => verPatron(x) }))));
           });
@@ -403,7 +425,9 @@ export async function viewRanges(root, ctx) {
             h('div', { class: 'notice small' }, h('b', { text: 'No sugiere si: ' }), bloqueosTexto(x.blockers)),
             h('div', {}, h('b', { class: 'small', text: 'Qué propone' }), lista),
             h('label', { class: 'field' }, h('span', { class: 'field-label small', text: 'Por qué (se imprime como sustento)' }), raz),
-            x.approved_by ? h('p', { class: 'notice small', text: 'Ya está firmada. Si cambias el texto, la firma se cae y hay que volver a firmarla.' }) : null);
+            x.approved_by ? h('p', { class: 'notice small', text: 'Ya está firmada. Si cambias el texto, la firma se cae y hay que volver a firmarla.' }) : null,
+            x.physician_id ? null : h('p', { class: 'notice small',
+              text: 'Ésta es la regla base de la clínica. Al guardar se crea TU versión; la base no cambia y los pacientes de los demás médicos siguen con la suya.' }));
           if (!(await modal(x.title, cuerpoD, 'Guardar'))) return;
           if (!raz.value.trim()) { toast('El sustento no puede quedar vacío', true); return; }
           try { await api.saveRule(x.id, { rationale: raz.value.trim() }); toast('Guardado'); cargar(); }
@@ -414,7 +438,8 @@ export async function viewRanges(root, ctx) {
         tr_.append(h('thead', {}, h('tr', {},
           h('th', { text: '' }), h('th', { text: 'Regla' }), h('th', { text: 'Se dispara cuando' }),
           h('th', { text: 'No sugiere si' }), h('th', { text: 'Propone' }),
-          h('th', { text: 'Evidencia' }), h('th', { text: 'Estado' }), h('th', { text: '' }))));
+          h('th', { text: 'Evidencia' }), h('th', { text: 'De quién' }),
+          h('th', { text: 'Estado' }), h('th', { text: '' }))));
         const tbR = h('tbody');
         reglas.forEach((x) => {
           const chk = h('input', { type: 'checkbox' });
@@ -430,6 +455,7 @@ export async function viewRanges(root, ctx) {
             h('td', { class: 'small muted', text: bloqueosTexto(x.blockers) }),
             h('td', { class: 'small', text: `${(x.suggests || []).length} ítem(s)` }),
             h('td', {}, h('span', { class: `sem-ev ev-${x.evidence_level || 'C'}`, title: EVIDENCIA[x.evidence_level || 'C'], text: x.evidence_level || 'C' })),
+            h('td', {}, marcaCapa(h, x)),
             h('td', {}, x.approved_by ? h('span', { class: 'pill verde', text: 'Firmada' }) : h('span', { class: 'pill amarillo', text: 'Pendiente' })),
             h('td', {}, h('button', { class: 'btn-link btn-sm', type: 'button', text: 'Ver / editar', onclick: () => verRegla(x) }))));
         });

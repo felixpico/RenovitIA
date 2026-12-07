@@ -252,8 +252,11 @@ const liveApi = {
     if (error) throw error; return data;
   },
   async savePattern(id, patch) {
-    const { error } = await supabase.from('interpretation_patterns').update(patch).eq('id', id);
+    // Misma capa que las reglas: editar un patron base crea el propio.
+    const { data, error } = await supabase.rpc('guardar_patron_propio',
+      { p_pattern_id: id, p_patch: patch });
     if (error) throw error;
+    return data;
   },
   async riesgoCV(patientId) {
     const { data, error } = await supabase.rpc('riesgo_cv', { p_patient: patientId });
@@ -278,8 +281,13 @@ const liveApi = {
     if (error) throw error; return data;
   },
   async saveRule(id, patch) {
-    const { error } = await supabase.from('suggestion_rules').update(patch).eq('id', id);
+    // NO se actualiza el renglon por id. Si la regla es de la capa base, la RPC
+    // crea la copia de quien edita; la base no se mueve y los pacientes del otro
+    // medico siguen con la regla que tenian.
+    const { data, error } = await supabase.rpc('guardar_regla_propia',
+      { p_rule_id: id, p_patch: patch });
     if (error) throw error;
+    return data;
   },
   async catalogs() {
     const [sup, pep, ejer] = await Promise.all([
