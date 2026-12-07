@@ -45,7 +45,24 @@ export async function viewRanges(root, ctx) {
       reglas = await api.rules();
     } catch (e) { root.innerHTML = ''; root.append(h('div', { class: 'notice danger', text: e.message })); return; }
     root.innerHTML = '';
-    const { biomarkers, ranges, criticals = [] } = data;
+    const { biomarkers, ranges: rangosCrudos, criticals = [] } = data;
+
+    // Con medicos independientes, biomarker_ranges trae DOS capas: el base de
+    // la clinica (physician_id null) y la anulacion propia de cada medico. Si
+    // se pintan las dos, el mismo marcador sale dos veces y nadie sabe cual
+    // aplica. Aqui se colapsa a lo que de verdad se usa: gana el renglon
+    // propio sobre el base, con la misma regla que quedo en evaluate_labs.
+    const clave = (r) => `${r.biomarker_id}|${r.sex ?? ''}|${r.age_min ?? ''}|${r.age_max ?? ''}`;
+    const efectivos = new Map();
+    rangosCrudos.forEach((r) => {
+      // Un rango de OTRO medico no es de nadie aqui: no se pinta ni se edita.
+      if (r.physician_id && me?.id && r.physician_id !== me.id) return;
+      const k = clave(r);
+      const previo = efectivos.get(k);
+      if (!previo || (r.physician_id && !previo.physician_id)) efectivos.set(k, r);
+    });
+    const ranges = [...efectivos.values()];
+    const nPropios = ranges.filter((r) => r.physician_id).length;
     const bmById = new Map(biomarkers.map((b) => [b.id, b]));
 
     const aprobados = ranges.filter((r) => r.approved_by).length;
@@ -61,6 +78,10 @@ export async function viewRanges(root, ctx) {
 
     root.append(h('div', { class: 'stat-row' },
       h('div', { class: 'stat' }, h('b', { text: String(ranges.length) }), h('span', { text: 'rangos cargados' })),
+      nPropios
+        ? h('div', { class: 'stat' }, h('b', { text: String(nPropios) }),
+            h('span', { text: nPropios === 1 ? 'cambiado por ti' : 'cambiados por ti' }))
+        : null,
       h('div', { class: 'stat' }, h('b', { text: String(aprobados) }), h('span', { text: 'aprobados' })),
       h('div', { class: 'stat' }, h('b', { text: String(enPrueba) }), h('span', { text: 'en modo prueba' })),
       h('div', { class: 'stat' }, h('b', { text: String(ranges.length - aprobados - enPrueba) }), h('span', { text: 'pendientes' })),
@@ -176,7 +197,8 @@ export async function viewRanges(root, ctx) {
         const t = h('table', { class: 'data rangos' });
         t.append(h('thead', {}, h('tr', {},
           h('th', { text: '' }), h('th', { text: 'Marcador' }), h('th', { text: 'Óptimo' }),
-          h('th', { text: 'Límite' }), h('th', { text: 'Evidencia' }), h('th', { text: 'Estado' }), h('th', { text: '' }))));
+          h('th', { text: 'Límite' }), h('th', { text: 'Evidencia' }), h('th', { text: 'De quién' }),
+          h('th', { text: 'Estado' }), h('th', { text: '' }))));
         const tb = h('tbody');
         filas.forEach((r) => {
           const bm = bmById.get(r.biomarker_id);
@@ -191,6 +213,10 @@ export async function viewRanges(root, ctx) {
             h('td', { class: 'verde-txt', text: textoRango(r.optimal_low, r.optimal_high, u) }),
             h('td', { class: 'muted', text: textoRango(r.reference_low, r.reference_high, u) }),
             h('td', {}, h('span', { class: `sem-ev ev-${r.evidence_level || 'C'}`, title: EVIDENCIA[r.evidence_level || 'C'], text: r.evidence_level || 'C' })),
+            h('td', {},
+              r.physician_id
+                ? h('span', { class: 'pill verde', title: 'Lo cambiaste tú; sólo aplica a tus pacientes', text: 'Mi rango' })
+                : h('span', { class: 'pill', title: 'Rango base de la clínica; aplica mientras no lo cambies', text: 'Base' })),
             h('td', {}, r.approved_by
               ? h('span', { class: 'pill verde', text: 'Firmado' })
               : r.pilot_enabled

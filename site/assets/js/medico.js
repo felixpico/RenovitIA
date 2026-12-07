@@ -413,7 +413,14 @@ const liveApi = {
     if (error) throw error; return data;
   },
   async saveRange(id, patch) {
-    const { error } = await supabase.from('biomarker_ranges').update(patch).eq('id', id); if (error) throw error;
+    // NO se actualiza el renglon por id. Con dos medicos independientes, ese
+    // renglon puede ser el BASE que comparten los dos: editarlo cambiaria la
+    // lectura de los pacientes del otro medico sin que nadie se entere.
+    // La RPC escribe en la capa de quien edita y deja el base en paz.
+    const { data, error } = await supabase.rpc('guardar_rango_propio',
+      { p_range_id: id, p_patch: patch });
+    if (error) throw error;
+    return data;
   },
   async approveRanges(ids, aprobar = true) {
     const { data, error } = await supabase.rpc('aprobar_rangos', { p_ids: ids, p_aprobar: aprobar });
